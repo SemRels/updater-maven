@@ -97,19 +97,163 @@ func TestUpdaterMissingVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Cleanup(func() {
 		if err := os.RemoveAll(dir); err != nil {
 			t.Errorf("remove temporary directory: %v", err)
 		}
 	})
-
 	file := filepath.Join(dir, "pom.xml")
 	if err := os.WriteFile(file, []byte("<project></project>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	err = NewUpdater().Update(file, "1.3.0")
 	if err == nil || !strings.Contains(err.Error(), "project version not found") {
 		t.Fatalf("expected version error, got %v", err)
+	}
+}
+func TestReactorVersionsAndPreview(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"pom.xml":          `<project><groupId>example</groupId><artifactId>root</artifactId><version>1.0-SNAPSHOT</version><modules><module>a</module></modules><dependencies><dependency><groupId>external</groupId><artifactId>other</artifactId><version>1.0-SNAPSHOT</version></dependency></dependencies></project>`,
+		"a/pom.xml":        `<project><parent><groupId>example</groupId><artifactId>root</artifactId><version>1.0-SNAPSHOT</version></parent><artifactId>a</artifactId><modules><module>nested</module></modules></project>`,
+		"a/nested/pom.xml": `<project><parent><groupId>example</groupId><artifactId>a</artifactId><version>1.0-SNAPSHOT</version></parent><artifactId>nested</artifactId><version>1.0-SNAPSHOT</version><dependencies><dependency><groupId>example</groupId><artifactId>root</artifactId><version>1.0-SNAPSHOT</version></dependency></dependencies></project>`,
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := filepath.Join(dir, "pom.xml")
+	diff, err := NewUpdater().Preview(root, "2.0-SNAPSHOT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, original := range files {
+		path := filepath.Join(dir, name)
+		if !strings.Contains(diff, path) {
+			t.Errorf("preview missing %s: %s", name, diff)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != original {
+			t.Fatalf("preview changed %s: %v", name, err)
+		}
+	}
+	if err := NewUpdater().Update(root, "2.0-SNAPSHOT"); err != nil {
+		t.Fatal(err)
+	}
+	for name := range files {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "<version>2.0-SNAPSHOT</version>") {
+			t.Errorf("%s was not updated: %s", name, data)
+		}
+		if name == "pom.xml" && !strings.Contains(string(data), "<artifactId>other</artifactId><version>1.0-SNAPSHOT</version>") {
+			t.Errorf("external dependency changed: %s", data)
+		}
+	}
+}
+
+func TestReactorValidationBeforeWriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pom.xml")
+	original := `<project><version>1.0</version><modules><module>missing</module></modules></project>`
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewUpdater().Update(path, "2.0"); err == nil {
+		t.Fatal("expected missing module error")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != original {
+		t.Fatalf("root changed despite error: %s, %v", data, err)
+	}
+}
+
+func TestPropertyVersionRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pom.xml")
+	if err := os.WriteFile(path, []byte(`<project><version>${revision}</version></project>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewUpdater().Update(path, "2.0"); err == nil || !strings.Contains(err.Error(), "property-based") {
+		t.Fatalf("expected property version error, got %v", err)
+	}
+}
+
+func TestPropertyVersionUpdated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pom.xml")
+	input := `<project><version>${revision}</version><properties><revision>1.0-SNAPSHOT</revision></properties></project>`
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewUpdater().Update(path, "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != strings.Replace(input, "1.0-SNAPSHOT", "2.0", 1) {
+		t.Fatalf("updated = %s, err = %v", data, err)
+	}
+}
+
+func TestExternalParentAndIndependentModuleStayUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "pom.xml")
+	input := `<project><parent><groupId>external</groupId><artifactId>parent</artifactId><version>1.0</version></parent><groupId>example</groupId><artifactId>root</artifactId><version>1.0</version><modules><module>child</module></modules></project>`
+	child := `<project><parent><groupId>example</groupId><artifactId>root</artifactId><version>1.0</version></parent><artifactId>child</artifactId><version>3.0</version></project>`
+	if err := os.Mkdir(filepath.Join(dir, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "child", "pom.xml"), []byte(child), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewUpdater().Update(root, "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	rootData, err := os.ReadFile(root)
+	if err != nil || !strings.Contains(string(rootData), "<artifactId>parent</artifactId><version>1.0</version>") || !strings.Contains(string(rootData), "<artifactId>root</artifactId><version>2.0</version>") {
+		t.Fatalf("root = %s, err = %v", rootData, err)
+	}
+	childData, err := os.ReadFile(filepath.Join(dir, "child", "pom.xml"))
+	if err != nil || !strings.Contains(string(childData), "<artifactId>root</artifactId><version>2.0</version>") || !strings.Contains(string(childData), "<artifactId>child</artifactId><version>3.0</version>") {
+		t.Fatalf("child = %s, err = %v", childData, err)
+	}
+}
+func TestProfileModulesAreUpdatedRecursively(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "pom.xml")
+	profile := filepath.Join(dir, "profile", "pom.xml")
+	nested := filepath.Join(dir, "profile", "nested", "pom.xml")
+	for path, content := range map[string]string{
+		root:    `<project><groupId>g</groupId><artifactId>root</artifactId><version>1.0</version><profiles><profile><id>extra</id><modules><module>profile</module></modules></profile></profiles></project>`,
+		profile: `<project><parent><groupId>g</groupId><artifactId>root</artifactId><version>1.0</version></parent><artifactId>profile</artifactId><modules><module>nested</module></modules></project>`,
+		nested:  `<project><parent><groupId>g</groupId><artifactId>profile</artifactId><version>1.0</version></parent><artifactId>nested</artifactId></project>`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	diff, err := NewUpdater().Preview(root, "2.0")
+	if err != nil || !strings.Contains(diff, profile) || !strings.Contains(diff, nested) {
+		t.Fatalf("profile preview = %q, err = %v", diff, err)
+	}
+	if err := NewUpdater().Update(root, "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{root, profile, nested} {
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), "<version>2.0</version>") {
+			t.Errorf("%s = %s, err = %v", path, data, err)
+		}
 	}
 }
