@@ -30,6 +30,14 @@ func run(stdout, stderr io.Writer, getenv func(string) string) int {
 		return 1
 	}
 	version = strings.TrimPrefix(version, "v")
+	snapshot := getenv("SEMREL_PLUGIN_SNAPSHOT")
+	if snapshot != "" && snapshot != "true" && snapshot != "false" {
+		_, _ = fmt.Fprintln(stderr, "updater-maven: SEMREL_PLUGIN_SNAPSHOT must be true or false")
+		return 1
+	}
+	if snapshot == "true" && !strings.HasSuffix(version, "-SNAPSHOT") {
+		version += "-SNAPSHOT"
+	}
 
 	file := getenv("SEMREL_PLUGIN_FILE")
 	if file == "" {
