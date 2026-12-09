@@ -257,3 +257,74 @@ func TestProfileModulesAreUpdatedRecursively(t *testing.T) {
 		}
 	}
 }
+
+func TestReportedMultiModuleReactor(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "backend", "pom.xml")
+	original := `<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <groupId>example</groupId>
+  <artifactId>backend</artifactId>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>io.quarkus.platform</groupId><artifactId>quarkus-amazon-services-bom</artifactId><version>${quarkus.platform.version}</version><type>pom</type><scope>import</scope></dependency>
+    <dependency><groupId>external</groupId><artifactId>same-version</artifactId><version>1.12.0-SNAPSHOT</version></dependency>
+  </dependencies></dependencyManagement>
+  <properties><quarkus.platform.version>3.40.2</quarkus.platform.version></properties>
+  <version>1.12.0-SNAPSHOT</version>
+  <modules><module>balvi-adapter</module><module>job-support</module><module>mtls-support</module><module>vetmobil-aggregator</module><module>vetmobil-api</module></modules>
+</project>`
+	files := map[string]string{root: original}
+	for _, module := range []string{"balvi-adapter", "job-support", "mtls-support", "vetmobil-aggregator", "vetmobil-api"} {
+		files[filepath.Join(dir, "backend", module, "pom.xml")] = `<project><parent><groupId>example</groupId><artifactId>backend</artifactId><version>1.12.0-SNAPSHOT</version></parent><artifactId>` + module + `</artifactId></project>`
+	}
+	for path, content := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	updater := NewUpdater()
+	diff, err := updater.Preview(root, "9.8.7-test.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range files {
+		if !strings.Contains(diff, path) {
+			t.Errorf("preview missing %s", path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != content {
+			t.Fatalf("preview changed %s: %v", path, err)
+		}
+	}
+	if err := updater.Update(root, "9.8.7-test.1"); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range files {
+		want := strings.Replace(content, "<version>1.12.0-SNAPSHOT</version>", "<version>9.8.7-test.1</version>", 1)
+		if path == root {
+			want = strings.Replace(content, "  <version>1.12.0-SNAPSHOT</version>", "  <version>9.8.7-test.1</version>", 1)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != want {
+			t.Errorf("%s: got %s, want %s, err %v", path, data, want, err)
+		}
+	}
+}
+
+func TestMissingProjectVersionDoesNotChangeDependency(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pom.xml")
+	original := `<project><dependencyManagement><dependencies><dependency><version>${quarkus.platform.version}</version></dependency></dependencies></dependencyManagement></project>`
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewUpdater().Update(path, "9.8.7-test.1"); err == nil || !strings.Contains(err.Error(), "project version not found") {
+		t.Fatalf("expected missing project version error, got %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != original {
+		t.Fatalf("file changed despite error: %s, %v", data, err)
+	}
+}
