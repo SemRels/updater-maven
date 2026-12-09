@@ -52,6 +52,7 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 | Argument | Environment variable | Required | Description | Default |
 | --- | --- | --- | --- | --- |
 | `file` | `SEMREL_PLUGIN_FILE` | Optional | Path to the Maven POM file to update. | pom.xml |
+| `snapshot` | `SEMREL_PLUGIN_SNAPSHOT` | Optional | When `true`, append `-SNAPSHOT` unless already present. | false |
 
 ## `SEMREL_*` release context used
 
@@ -63,7 +64,7 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 
 ## Example behavior
 
-The plugin rewrites the Maven project version to the next release version and reports the updated file.
+The plugin updates the root project version and recursively follows its `<modules>`, including modules declared in all profiles, regardless of activation. Module project versions, parent references, and reactor dependency versions matching the root's previous version are updated; unrelated or independently versioned artifacts are left alone. An inherited module version remains inherited. A root version consisting of a single property reference is supported when the property has a literal value in the root POM. Missing modules, unresolved property versions, and property-based module paths are errors. Dry-run previews all affected POMs.
 
 ## License
 

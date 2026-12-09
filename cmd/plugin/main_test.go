@@ -103,7 +103,35 @@ func TestRunRequiresVersion(t *testing.T) {
 	if code := run(&stdout, &stderr, func(string) string { return "" }); code != 1 {
 		t.Fatalf("run() code = %d", code)
 	}
+
 	if !strings.Contains(stderr.String(), "SEMREL_VERSION is required") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+func TestRunSnapshotOption(t *testing.T) {
+	for _, tc := range []struct {
+		flag, version, want string
+		code                int
+	}{
+		{"true", "1.1.0", "1.1.0-SNAPSHOT", 0},
+		{"true", "1.1.0-SNAPSHOT", "1.1.0-SNAPSHOT", 0},
+		{"false", "1.1.0", "1.1.0", 0},
+		{"invalid", "1.1.0", "1.0.0", 1},
+	} {
+		t.Run(tc.flag+tc.version, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "pom.xml")
+			if err := os.WriteFile(file, []byte("<project><version>1.0.0</version></project>"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{"SEMREL_VERSION": tc.version, "SEMREL_PLUGIN_FILE": file, "SEMREL_PLUGIN_SNAPSHOT": tc.flag}
+			var stdout, stderr bytes.Buffer
+			if code := run(&stdout, &stderr, func(key string) string { return env[key] }); code != tc.code {
+				t.Fatalf("code = %d, stderr = %s", code, &stderr)
+			}
+			data, err := os.ReadFile(file)
+			if err != nil || !strings.Contains(string(data), "<version>"+tc.want+"</version>") {
+				t.Fatalf("file = %s, err = %v", data, err)
+			}
+		})
 	}
 }
