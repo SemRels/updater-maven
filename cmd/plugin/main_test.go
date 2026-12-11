@@ -115,6 +115,14 @@ func TestRunSnapshotOption(t *testing.T) {
 	}{
 		{"true", "1.1.0", "1.1.0-SNAPSHOT", 0},
 		{"true", "1.1.0-SNAPSHOT", "1.1.0-SNAPSHOT", 0},
+		{"true", "v1.0.0-next.1", "1.0.0-next-SNAPSHOT", 0},
+		{"true", "1.1.0-beta.42", "1.1.0-beta-SNAPSHOT", 0},
+		{"true", "1.0.0-next-SNAPSHOT.1", "1.0.0-next-SNAPSHOT", 0},
+		{"true", "1.0.0-next.1-SNAPSHOT", "1.0.0-next-SNAPSHOT", 0},
+		{"true", "1.0.0-next", "1.0.0-next-SNAPSHOT", 0},
+		{"false", "1.1.0-beta-SNAPSHOT.1", "1.1.0-beta-SNAPSHOT", 0},
+		{"", "1.0.0-SNAPSHOT.1", "1.0.0-SNAPSHOT", 0},
+		{"false", "1.1.0-beta.1", "1.1.0-beta.1", 0},
 		{"false", "1.1.0", "1.1.0", 0},
 		{"invalid", "1.1.0", "1.0.0", 1},
 	} {
@@ -133,5 +141,30 @@ func TestRunSnapshotOption(t *testing.T) {
 				t.Fatalf("file = %s, err = %v", data, err)
 			}
 		})
+	}
+}
+
+func TestRunSnapshotDryRun(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pom.xml")
+	original := "<project>\n  <version>1.0.0</version>\n</project>\n"
+	if err := os.WriteFile(file, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"SEMREL_VERSION":         "1.1.0-beta-SNAPSHOT.1",
+		"SEMREL_PLUGIN_FILE":     file,
+		"SEMREL_PLUGIN_SNAPSHOT": "true",
+		"SEMREL_DRY_RUN":         "true",
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(&stdout, &stderr, func(key string) string { return env[key] }); code != 0 {
+		t.Fatalf("run() code = %d stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "+  <version>1.1.0-beta-SNAPSHOT</version>") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+	data, err := os.ReadFile(file)
+	if err != nil || string(data) != original {
+		t.Fatalf("dry-run file = %s, err = %v", data, err)
 	}
 }

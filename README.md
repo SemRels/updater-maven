@@ -52,7 +52,7 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 | Argument | Environment variable | Required | Description | Default |
 | --- | --- | --- | --- | --- |
 | `file` | `SEMREL_PLUGIN_FILE` | Optional | Path to the Maven POM file to update. | pom.xml |
-| `snapshot` | `SEMREL_PLUGIN_SNAPSHOT` | Optional | When `true`, append `-SNAPSHOT` unless already present. | false |
+| `snapshot` | `SEMREL_PLUGIN_SNAPSHOT` | Optional | When `true`, write a Maven snapshot version ending in `-SNAPSHOT`, without a prerelease counter. | false |
 
 ## `SEMREL_*` release context used
 
@@ -65,6 +65,8 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 ## Example behavior
 
 The plugin updates the root project version and recursively follows its `<modules>`, including modules declared in all profiles, regardless of activation. Module project versions, parent references, and reactor dependency versions matching the root's previous version are updated; unrelated or independently versioned artifacts are left alone. An inherited module version remains inherited. A root version consisting of a single property reference is supported when the property has a literal value in the root POM. Missing modules, unresolved property versions, and property-based module paths are errors. Dry-run previews all affected POMs.
+
+For snapshots, a prerelease counter is removed and `-SNAPSHOT` is the final suffix: `1.0.0-next.1` becomes `1.0.0-next-SNAPSHOT` when `snapshot` is enabled. Input versions already marked as snapshots are normalized even when the option is disabled. Other versions retain their prerelease counters.
 
 ## License
 
