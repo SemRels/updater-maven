@@ -8,12 +8,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	plugin "github.com/SemRels/updater-maven/internal/plugin"
 )
 
 const pluginSchemaVersion = 1
+
+var (
+	snapshotSuffix  = regexp.MustCompile(`-SNAPSHOT(?:\.[0-9]+)?$`)
+	prereleaseCount = regexp.MustCompile(`\.[0-9]+$`)
+)
 
 func main() {
 	os.Exit(run(os.Stdout, os.Stderr, os.Getenv))
@@ -35,7 +41,11 @@ func run(stdout, stderr io.Writer, getenv func(string) string) int {
 		_, _ = fmt.Fprintln(stderr, "updater-maven: SEMREL_PLUGIN_SNAPSHOT must be true or false")
 		return 1
 	}
-	if snapshot == "true" && !strings.HasSuffix(version, "-SNAPSHOT") {
+	if snapshot == "true" || snapshotSuffix.MatchString(version) {
+		version = snapshotSuffix.ReplaceAllString(version, "")
+		if strings.Contains(version, "-") {
+			version = prereleaseCount.ReplaceAllString(version, "")
+		}
 		version += "-SNAPSHOT"
 	}
 
